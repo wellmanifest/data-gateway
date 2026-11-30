@@ -4,6 +4,7 @@ One writer per database file. Every effect of a command and its audit event comm
 """
 from __future__ import annotations
 
+import os
 import sqlite3
 import threading
 from collections import deque
@@ -177,14 +178,31 @@ class Store:
             (urn,),
         ).fetchone()
 
-    def append_audit(self, build):
+    def append_audit(self, build, *, subject=None):
         """`build(sequence, previous_hash)` returns the complete event; the chain is assigned inside the transaction."""
+        del subject
         row = self.db.execute("SELECT sequence,hash FROM audit ORDER BY sequence DESC LIMIT 1").fetchone()
         sequence, previous = (row[0] + 1, row[1]) if row else (1, ZERO)
         event = build(sequence, previous)
         event["eventHash"] = self.event_hash(event)
         self.db.execute("INSERT INTO audit VALUES (?,?,?)", (sequence, event["eventHash"], self.canonical(event)))
         return event
+
+    @contextmanager
+    def handler_savepoint(self):
+        """Isolate handler writes so domain rejections roll back while keeping the audit record."""
+        self.db.execute("SAVEPOINT handler")
+        try:
+            yield
+        except BaseException:
+            self.db.execute("ROLLBACK TO handler")
+            self.db.execute("RELEASE handler")
+            raise
+        self.db.execute("RELEASE handler")
+
+    def checkpoint(self):
+        """Fold WAL pages back into the main SQLite database file."""
+        self.db.execute("PRAGMA wal_checkpoint(TRUNCATE)")
 
     def audit_jsonl(self):
         """Canonical wellmanifest/logs JSONL bytes of the audit stream."""
@@ -194,3 +212,21 @@ class Store:
     def domain_events(self):
         rows = self.db.execute("SELECT canonical FROM events ORDER BY rowid").fetchall()
         return [raw for (raw,) in rows]
+
+
+def open_store(database, **kwargs):
+    """Instantiate a storage backend from a path, URI (`lmdb://`, `postgresql://`, `sqlite://`), or backend object."""
+    if hasattr(database, "transaction") and hasattr(database, "append_event"):
+        return database
+    raw = os.fspath(database)
+    if raw.startswith("lmdb://"):
+        from data_gateway.lmdb_store import LmdbStore
+
+        return LmdbStore(raw[len("lmdb://"):], **kwargs)
+    if raw.startswith(("postgresql://", "postgres://")):
+        from data_gateway.pg_store import PostgresStore
+
+        return PostgresStore(raw, **kwargs)
+    if raw.startswith("sqlite://"):
+        return Store(raw[len("sqlite://"):], **kwargs)
+    return Store(raw, **kwargs)
