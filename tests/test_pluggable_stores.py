@@ -259,6 +259,27 @@ class LmdbBackendTests(unittest.TestCase):
         self.assertGreater(max(k.store.batches), 1)
         self.assertEqual(sum(k.store.batches), 13)
 
+    def test_multi_round_concurrent_batches_never_stall(self):
+        k = self._kernel(commit_window=0.002)
+        barrier = threading.Barrier(8)
+
+        def worker(c):
+            barrier.wait()
+            for j in range(15):
+                idx = 100 + c * 15 + j
+                res = k.execute(publish_line(idx))
+                self.assertEqual(res.kind, "result")
+
+        threads = [threading.Thread(target=worker, args=(c,)) for c in range(8)]
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join(timeout=15)
+            self.assertFalse(t.is_alive())
+        self.assertEqual(len(k.store.domain_events()), 120)
+        self.assertEqual(sum(k.store.batches), 120)
+        self.assertTrue(audit_chain_ok(k.store.audit_jsonl()))
+
 
 class PostgresBackendTests(unittest.TestCase):
     def test_sync_mode_savepoint_and_sharded_audit_lanes(self):

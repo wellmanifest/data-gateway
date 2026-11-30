@@ -18,13 +18,14 @@ _MAX_U64 = b"\xff" * 8
 
 
 class _LmdbBatch:
-    """Group of commands sharing one parent LMDB write transaction and one env.sync()."""
+    """Group of commands sharing one parent LMDB write transaction owned by a single creator thread."""
 
     def __init__(self, txn, durable):
         self.txn = txn
         self.durable = durable
         self.members = 0
         self.error = None
+        self.commit_now = threading.Event()
         self.done = threading.Event()
 
 
@@ -108,16 +109,22 @@ class LmdbStore:
 
     @contextmanager
     def transaction(self, durable=True):
-        """Run one command inside a nested LMDB child transaction and wait for group sync."""
+        """Run one command inside a nested LMDB child transaction and wait for group sync.
+
+        Only the thread that opens the parent LMDB write transaction commits it, satisfying
+        LMDB's single-thread write-mutex ownership while still batching concurrent threads.
+        """
         with self.state:
             self.inflight += 1
         batch = None
+        is_owner = False
         try:
             with self.lock:
-                if self.batch is not None and durable and not self.batch.durable:
-                    self._commit_locked(self.batch)
                 if self.batch is None:
                     self.batch = _LmdbBatch(self.env.begin(write=True), durable)
+                    is_owner = True
+                elif durable:
+                    self.batch.durable = True
                 batch = self.batch
                 batch.members += 1
                 cmd_txn = self.env.begin(write=True, parent=batch.txn)
@@ -130,16 +137,21 @@ class LmdbStore:
                     raise
                 self._active_txn = None
                 cmd_txn.commit()
-                if self.commit_window is None:
+                if is_owner and self.commit_window is None:
                     self._commit_locked(batch)
         finally:
             with self.state:
                 self.inflight -= 1
                 alone = self.inflight == 0
-            if batch is not None and (
-                alone or batch.members >= self.max_batch or not batch.done.wait(self.commit_window)
-            ):
-                self._commit(batch)
+            if batch is not None:
+                if alone or batch.members >= self.max_batch:
+                    batch.commit_now.set()
+                if is_owner:
+                    if self.commit_window is not None and not alone and batch.members < self.max_batch:
+                        batch.commit_now.wait(self.commit_window)
+                    self._commit(batch)
+                else:
+                    batch.done.wait()
         if batch.error is not None:
             raise batch.error
 
