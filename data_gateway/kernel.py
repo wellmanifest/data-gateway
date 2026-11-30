@@ -13,7 +13,7 @@ from datetime import UTC, datetime
 
 import fastjsonschema
 
-from data_gateway.store import ZERO, Store
+from data_gateway.store import ZERO, open_store
 from data_gateway.upstream import ROOT, data_plane
 
 AUDIT_STREAM = "data-gateway-audit"
@@ -101,7 +101,7 @@ class Kernel:
         self.contracts = self.line.load_contracts(data_plane()[0])
         self.operations = self.contracts[1]
         self.codes = error_codes()
-        self.store = Store(database)
+        self.store = open_store(database)
         self.tenant = tenant
         self.clock = clock
         self.handlers = {"resource.publish": self._publish, "resource.read": self._read}
@@ -169,8 +169,7 @@ class Kernel:
                         "This gateway has no handler for the operation.",
                     )
                 # Handler effects roll back on any domain error; the audit of the rejection still commits.
-                self.store.db.execute("SAVEPOINT handler")
-                try:
+                with self.store.handler_savepoint():
                     result, replayed = handler(envelope, input_hash, operation)
                     output = {
                         "requestId": request_id,
@@ -182,11 +181,6 @@ class Kernel:
                             "DP-INTEGRITY-001",
                             "Handler output violates the operation contract.",
                         )
-                except GatewayError:
-                    self.store.db.execute("ROLLBACK TO handler")
-                    self.store.db.execute("RELEASE handler")
-                    raise
-                self.store.db.execute("RELEASE handler")
                 response = line.response_to_line(output)
                 code = None
             except GatewayError as error:
@@ -208,7 +202,8 @@ class Kernel:
             self.store.append_audit(
                 lambda sequence, previous: self._audit(
                     sequence, previous, request_id, subject, input_hash, code
-                )
+                ),
+                subject=subject,
             )
         return Outcome("error" if code else "result", response, code=code)
 

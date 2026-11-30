@@ -56,7 +56,7 @@ def main(argv=None):
     p.add_argument(
         "--db",
         default="data-gateway.sqlite",
-        help="SQLite event store (one writer per file)",
+        help="Event store path or URI (SQLite path, lmdb://<dir>, or postgresql://<dsn>)",
     )
     sub = p.add_subparsers(dest="command", required=True)
     run = sub.add_parser(
