@@ -1,4 +1,4 @@
-"""PostgreSQL event store for data-gateway with sharded audit lanes and synchronous_commit control."""
+"""PostgreSQL event store for data-gateway with sharded audit lanes, per-thread connections, and single-RTT writes."""
 from __future__ import annotations
 
 import threading
@@ -55,7 +55,7 @@ PG_DDL = (
 
 
 class PostgresStore:
-    """Shared PostgreSQL StoreBackend with sharded audit lanes and per-transaction sync policy."""
+    """Shared PostgreSQL StoreBackend with per-thread connections, sharded audit lanes, and sync policy."""
 
     def __init__(self, dsn, *, audit_lanes=1, connect_fn=None):
         if not isinstance(audit_lanes, int) or isinstance(audit_lanes, bool) or audit_lanes < 1:
@@ -64,16 +64,12 @@ class PostgresStore:
         self.canonical = events.canonical
         self.event_hash = events.event_hash
         self.audit_lanes = audit_lanes
-        if connect_fn is None:
-            try:
-                import psycopg
-            except ImportError as exc:  # pragma: no cover - optional backend
-                raise RuntimeError("PostgreSQL backend requires the 'psycopg' package") from exc
-            self.conn = psycopg.connect(dsn, autocommit=True)
-        else:
-            self.conn = connect_fn(dsn)
-        self.lock = threading.Lock()
-        with self.lock, self.conn.cursor() as cur:
+        self._dsn = dsn
+        self._connect_fn = connect_fn
+        self._local = threading.local()
+        self._pool_lock = threading.Lock()
+        self._conns = []
+        with self.conn.cursor() as cur:
             cur.execute("BEGIN")
             try:
                 for statement in PG_DDL:
@@ -83,8 +79,34 @@ class PostgresStore:
                 cur.execute("ROLLBACK")
                 raise
 
+    def _open_connection(self):
+        if self._connect_fn is None:
+            try:
+                import psycopg
+            except ImportError as exc:  # pragma: no cover - optional backend
+                raise RuntimeError("PostgreSQL backend requires the 'psycopg' package") from exc
+            conn = psycopg.connect(self._dsn, autocommit=True)
+        else:
+            conn = self._connect_fn(self._dsn)
+        with self._pool_lock:
+            self._conns.append(conn)
+        return conn
+
+    @property
+    def conn(self):
+        """Return this thread's lazily opened PostgreSQL connection."""
+        conn = getattr(self._local, "conn", None)
+        if conn is None:
+            conn = self._open_connection()
+            self._local.conn = conn
+        return conn
+
     def close(self):
-        self.conn.close()
+        with self._pool_lock:
+            conns, self._conns = self._conns, []
+        self._local = threading.local()
+        for conn in conns:
+            conn.close()
 
     def checkpoint(self):
         """No-op for PostgreSQL (server manages WAL checkpoints)."""
@@ -92,7 +114,7 @@ class PostgresStore:
     @contextmanager
     def transaction(self, durable=True):
         """Execute inside a PostgreSQL transaction; commands sync WAL, read-only audits may use async commit."""
-        with self.lock, self.conn.cursor() as cur:
+        with self.conn.cursor() as cur:
             cur.execute("BEGIN")
             cur.execute("SET LOCAL synchronous_commit = on" if durable else "SET LOCAL synchronous_commit = off")
             try:
@@ -147,12 +169,12 @@ class PostgresStore:
     def put_resource(self, urn, sha256, content, media_type, version):
         with self.conn.cursor() as cur:
             cur.execute(
-                "INSERT INTO blobs (sha256, content) VALUES (%s,%s) ON CONFLICT DO NOTHING",
-                (sha256, content),
-            )
-            cur.execute(
-                "INSERT INTO resources (urn, sha256, media_type, byte_length, version) VALUES (%s,%s,%s,%s,%s)",
-                (urn, sha256, media_type, len(content), version),
+                """WITH ins_blob AS (
+                       INSERT INTO blobs (sha256, content) VALUES (%s,%s) ON CONFLICT DO NOTHING
+                   )
+                   INSERT INTO resources (urn, sha256, media_type, byte_length, version)
+                   VALUES (%s,%s,%s,%s,%s)""",
+                (sha256, content, urn, sha256, media_type, len(content), version),
             )
 
     def resource(self, urn):

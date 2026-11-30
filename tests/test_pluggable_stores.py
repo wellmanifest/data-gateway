@@ -74,10 +74,12 @@ class _FakePgCursor:
         elif norm == "COMMIT":
             self.conn.snapshot = None
             self.conn.savepoint = None
+            self.conn.release_lanes()
         elif norm == "ROLLBACK":
             if self.conn.snapshot is not None:
                 self.conn.restore_state(self.conn.snapshot)
                 self.conn.snapshot = None
+            self.conn.release_lanes()
         elif norm == "SAVEPOINT handler":
             self.conn.savepoint = self.conn.clone_state()
         elif norm == "ROLLBACK TO SAVEPOINT handler":
@@ -107,29 +109,42 @@ class _FakePgCursor:
             self.conn.receipts[(op, key)] = (i_hash, bytes(res))
         elif norm.startswith("INSERT INTO blobs"):
             sha, content = params
-            self.conn.blobs.setdefault(sha, bytes(content))
+            with self.conn.state.lock:
+                self.conn.blobs.setdefault(sha, bytes(content))
+        elif norm.startswith("WITH ins_blob AS"):
+            sha, content, urn, sha2, media, length, ver = params
+            with self.conn.state.lock:
+                self.conn.blobs.setdefault(sha, bytes(content))
+                self.conn.resources[urn] = (sha2, media, length, ver)
         elif norm.startswith("INSERT INTO resources"):
             urn, sha, media, length, ver = params
-            self.conn.resources[urn] = (sha, media, length, ver)
+            with self.conn.state.lock:
+                self.conn.resources[urn] = (sha, media, length, ver)
         elif norm.startswith("SELECT r.sha256, r.media_type"):
             (urn,) = params
-            res = self.conn.resources.get(urn)
-            if res is not None:
-                sha, media, length, _ = res
-                self._rows = [(sha, media, length, self.conn.blobs[sha])]
+            with self.conn.state.lock:
+                res = self.conn.resources.get(urn)
+                if res is not None:
+                    sha, media, length, _ = res
+                    self._rows = [(sha, media, length, self.conn.blobs[sha])]
         elif norm.startswith("SELECT sequence, hash FROM audit"):
             (stream,) = params
-            lane_rows = [r for r in self.conn.audit if r[0] == stream]
-            if lane_rows:
-                last = max(lane_rows, key=lambda r: r[1])
-                self._rows = [(last[1], last[2])]
+            self.conn.acquire_lane(stream)
+            with self.conn.state.lock:
+                lane_rows = [r for r in self.conn.audit if r[0] == stream]
+                if lane_rows:
+                    last = max(lane_rows, key=lambda r: r[1])
+                    self._rows = [(last[1], last[2])]
         elif norm.startswith("INSERT INTO audit"):
             stream, seq, h, raw = params
-            self.conn.audit.append((stream, seq, h, bytes(raw)))
+            with self.conn.state.lock:
+                self.conn.audit.append((stream, seq, h, bytes(raw)))
         elif norm.startswith("SELECT canonical FROM audit"):
-            self._rows = [(r[3],) for r in sorted(self.conn.audit, key=lambda r: (r[0], r[1]))]
+            with self.conn.state.lock:
+                self._rows = [(r[3],) for r in sorted(self.conn.audit, key=lambda r: (r[0], r[1]))]
         elif norm.startswith("SELECT canonical FROM events"):
-            self._rows = [(r[4],) for r in self.conn.events]
+            with self.conn.state.lock:
+                self._rows = [(r[4],) for r in self.conn.events]
 
     def fetchone(self):
         return self._rows[0] if self._rows else None
@@ -138,9 +153,10 @@ class _FakePgCursor:
         return list(self._rows)
 
 
-class _FakePgConnection:
+class _FakePgState:
     def __init__(self):
-        self.statements = []
+        self.lock = threading.Lock()
+        self.lane_locks = {}
         self.events = []
         self.events_by_urn = set()
         self.events_by_stream = {}
@@ -148,30 +164,91 @@ class _FakePgConnection:
         self.resources = {}
         self.receipts = {}
         self.audit = []
+
+    def lane_lock(self, stream):
+        with self.lock:
+            lock = self.lane_locks.get(stream)
+            if lock is None:
+                lock = threading.Lock()
+                self.lane_locks[stream] = lock
+            return lock
+
+
+class _FakePgConnection:
+    def __init__(self, state=None):
+        self.state = state or _FakePgState()
+        self.statements = []
+        self._held_lanes = []
         self.snapshot = None
         self.savepoint = None
         self.closed = False
 
+    def acquire_lane(self, stream):
+        lock = self.state.lane_lock(stream)
+        if stream not in self._held_lanes:
+            lock.acquire()
+            self._held_lanes.append(stream)
+
+    def release_lanes(self):
+        for stream in reversed(self._held_lanes):
+            self.state.lane_lock(stream).release()
+        self._held_lanes.clear()
+
+    @property
+    def events(self):
+        return self.state.events
+
+    @property
+    def events_by_urn(self):
+        return self.state.events_by_urn
+
+    @property
+    def events_by_stream(self):
+        return self.state.events_by_stream
+
+    @property
+    def blobs(self):
+        return self.state.blobs
+
+    @property
+    def resources(self):
+        return self.state.resources
+
+    @property
+    def receipts(self):
+        return self.state.receipts
+
+    @property
+    def audit(self):
+        return self.state.audit
+
     def clone_state(self):
-        return (
-            list(self.events),
-            set(self.events_by_urn),
-            dict(self.events_by_stream),
-            dict(self.blobs),
-            dict(self.resources),
-            dict(self.receipts),
-            list(self.audit),
-        )
+        with self.state.lock:
+            return (
+                list(self.state.events),
+                set(self.state.events_by_urn),
+                dict(self.state.events_by_stream),
+                dict(self.state.blobs),
+                dict(self.state.resources),
+                dict(self.state.receipts),
+                list(self.state.audit),
+            )
 
     def restore_state(self, state):
         events, ev_urns, ev_stream, blobs, resources, receipts, audit = state
-        self.events = list(events)
-        self.events_by_urn = set(ev_urns)
-        self.events_by_stream = dict(ev_stream)
-        self.blobs = dict(blobs)
-        self.resources = dict(resources)
-        self.receipts = dict(receipts)
-        self.audit = list(audit)
+        with self.state.lock:
+            self.state.events[:] = events
+            self.state.events_by_urn.clear()
+            self.state.events_by_urn.update(ev_urns)
+            self.state.events_by_stream.clear()
+            self.state.events_by_stream.update(ev_stream)
+            self.state.blobs.clear()
+            self.state.blobs.update(blobs)
+            self.state.resources.clear()
+            self.state.resources.update(resources)
+            self.state.receipts.clear()
+            self.state.receipts.update(receipts)
+            self.state.audit[:] = audit
 
     def cursor(self):
         return _FakePgCursor(self)
@@ -314,6 +391,39 @@ class PostgresBackendTests(unittest.TestCase):
         self.assertEqual(len(audit_records), 3)
         for rec in audit_records:
             self.assertRegex(rec["stream"], r"^data-gateway-audit:lane-0[0-3]$")
+
+    def test_per_thread_connections_run_parallel_sharded_lanes(self):
+        state = _FakePgState()
+        opened = []
+
+        def connect(_dsn):
+            c = _FakePgConnection(state)
+            opened.append(c)
+            return c
+
+        store = PostgresStore("postgresql://unused", audit_lanes=4, connect_fn=connect)
+        k = Kernel(store, clock=lambda: "2026-11-30T12:00:00Z")
+        barrier = threading.Barrier(4)
+
+        def worker(t_idx):
+            barrier.wait()
+            for j in range(3):
+                idx = t_idx * 10 + j
+                res = k.execute(publish_line(idx, key=f"t{t_idx}-{j}", content=f"p{idx}".encode()))
+                self.assertEqual(res.kind, "result")
+
+        threads = [threading.Thread(target=worker, args=(i,)) for i in range(4)]
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join(timeout=10)
+            self.assertFalse(t.is_alive())
+
+        self.assertEqual(len(opened), 5)  # main init thread + 4 worker threads
+        self.assertEqual(len(k.store.domain_events()), 12)
+        self.assertEqual(len(k.store.audit_jsonl().splitlines()), 12)
+        k.close()
+        self.assertTrue(all(c.closed for c in opened))
 
 
 if __name__ == "__main__":
