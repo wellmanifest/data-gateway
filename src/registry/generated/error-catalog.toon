@@ -1,0 +1,6 @@
+# wellmanifest.registry/toon@1 projection=ERROR_CATALOG_V1 schema=wellmanifest.poa/registry/v1
+entries[4]{id,uri,source_kind,effects}:
+  GW-AUTH-001,poa-process://GW-AUTH-001,poa-process,read
+  GW-INPUT-001,poa-process://GW-INPUT-001,poa-process,read
+  GW-NOTFOUND-001,poa-process://GW-NOTFOUND-001,poa-process,read
+  GW-UNSUPPORTED-001,poa-process://GW-UNSUPPORTED-001,poa-process,read
