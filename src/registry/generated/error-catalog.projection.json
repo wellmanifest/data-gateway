@@ -1,0 +1,62 @@
+{
+  "authority": "catalog_only_no_execution_grant",
+  "entries": [
+    {
+      "content_sha256": "sha256:81ea32211d92f01c1481b83cbce2d37e90f08c929186a0f0c2d4d03cc8a4d641",
+      "effects": [
+        "read"
+      ],
+      "id": "GW-AUTH-001",
+      "scheme": "poa-process",
+      "source_id": "ERROR_CODES",
+      "source_kind": "poa-process",
+      "source_path": "logs-error-catalog.v1.json",
+      "uri": "poa-process://GW-AUTH-001"
+    },
+    {
+      "content_sha256": "sha256:81ea32211d92f01c1481b83cbce2d37e90f08c929186a0f0c2d4d03cc8a4d641",
+      "effects": [
+        "read"
+      ],
+      "id": "GW-INPUT-001",
+      "scheme": "poa-process",
+      "source_id": "ERROR_CODES",
+      "source_kind": "poa-process",
+      "source_path": "logs-error-catalog.v1.json",
+      "uri": "poa-process://GW-INPUT-001"
+    },
+    {
+      "content_sha256": "sha256:81ea32211d92f01c1481b83cbce2d37e90f08c929186a0f0c2d4d03cc8a4d641",
+      "effects": [
+        "read"
+      ],
+      "id": "GW-NOTFOUND-001",
+      "scheme": "poa-process",
+      "source_id": "ERROR_CODES",
+      "source_kind": "poa-process",
+      "source_path": "logs-error-catalog.v1.json",
+      "uri": "poa-process://GW-NOTFOUND-001"
+    },
+    {
+      "content_sha256": "sha256:81ea32211d92f01c1481b83cbce2d37e90f08c929186a0f0c2d4d03cc8a4d641",
+      "effects": [
+        "read"
+      ],
+      "id": "GW-UNSUPPORTED-001",
+      "scheme": "poa-process",
+      "source_id": "ERROR_CODES",
+      "source_kind": "poa-process",
+      "source_path": "logs-error-catalog.v1.json",
+      "uri": "poa-process://GW-UNSUPPORTED-001"
+    }
+  ],
+  "entry_count": 4,
+  "generated_by": "wellmanifest-registry/0.1.0",
+  "grants_execution_authority": false,
+  "projection_id": "ERROR_CATALOG_V1",
+  "schema": "wellmanifest.registry/projection/v1",
+  "source_dsl": "src/registry/error-catalog.registry.policy",
+  "spec_sha256": "sha256:caec54812efe633bfb8c2c58a643d5396077027f88f9fd3d603bfe08d2688bc1",
+  "target_schema": "wellmanifest.poa/registry/v1",
+  "ttl": null
+}
