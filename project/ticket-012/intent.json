@@ -1,0 +1,90 @@
+{
+  "schema": "new-project.intent/v3",
+  "ticket": "ticket-012",
+  "summary": "Add read-only DockURI v1 catalog and live conformance tests for Data Gateway",
+  "workstream": "application",
+  "classification": {
+    "kind": "FEATURE",
+    "priority": "P1",
+    "origin": "requested"
+  },
+  "allowedPaths": [
+    "project/ticket-012/**",
+    "TODO.md",
+    "project/TICKETS.md",
+    "data_gateway/dockuri.json",
+    "tests/test_dockuri_manifest.py"
+  ],
+  "forbiddenPaths": [
+    "project/ticket-*/user-*.md"
+  ],
+  "stacks": [],
+  "dependsOn": [],
+  "conflictsWith": [],
+  "integrationTicket": null,
+  "delivery": {
+    "acceptedBaseSha": "e9c84350c0bc1db31fc67bb6bd047419f19d6351",
+    "targetBranch": "main",
+    "outcome": "Expose a closed, non-authoritative DockURI v1 read-only catalog for Data Gateway pure and read helpers with zero-skip live conformance tests.",
+    "nonGoals": [
+      "Grant execution, review, merge, or approval authority.",
+      "Modify existing Data Gateway runtime behavior or add dependencies.",
+      "Edit files managed by wellmanifest/new-project."
+    ],
+    "complexity": "S",
+    "estimatedMinutes": 15,
+    "budgets": {
+      "maxImplementationFiles": 2,
+      "maxAffectedComponents": 1,
+      "maxPublicInterfaceChanges": 0,
+      "maxRuntimeDependencies": 0
+    },
+    "architecture": {
+      "status": "accepted",
+      "decision": "Register four self-contained pure/read helpers from data_gateway/upstream.py, data_gateway/kernel.py, and data_gateway/mcp.py in a closed DockURI v1 catalog at data_gateway/dockuri.json and cover them with stdlib unittest conformance tests.",
+      "components": [
+        {
+          "name": "application",
+          "paths": [
+            "data_gateway/dockuri.json",
+            "tests/test_dockuri_manifest.py"
+          ]
+        }
+      ],
+      "responsibilityChanges": false,
+      "interfaceChanges": [],
+      "dataChanges": [],
+      "ui": {
+        "impact": "none",
+        "states": [],
+        "evidence": []
+      },
+      "rollback": "Revert the merge commit."
+    },
+    "runtimeDependencies": [],
+    "validation": [
+      {
+        "criterion": "AC-01",
+        "commands": [
+          "PYTHONDONTWRITEBYTECODE=1 python3 -m pytest tests/test_dockuri_manifest.py tests/test_error_catalog_registry_dsl.py -v"
+        ],
+        "evidence": "All tests pass with 0 skipped, including live invocation of all 4 DockURI operations."
+      },
+      {
+        "criterion": "AC-02",
+        "commands": [
+          "./project/governance-check.sh"
+        ],
+        "evidence": "GOV-PASS (0 errors, 0 warnings)."
+      },
+      {
+        "criterion": "AC-03",
+        "commands": [
+          "wellman check --json",
+          "PYTHONDONTWRITEBYTECODE=1 wellman cotutorial run fleet-check --root . --json"
+        ],
+        "evidence": "Wellman specification passes and CoTutorial fleet-check receipt is verified."
+      }
+    ]
+  }
+}

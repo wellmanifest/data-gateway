@@ -1,0 +1,103 @@
+{
+  "schema": "wellmanifest.dockuri/manifest/v1",
+  "app": "wellmanifest-data-gateway",
+  "version": "1.0.0",
+  "repository": "https://github.com/wellmanifest/data-gateway",
+  "authority": "catalog_only_no_execution_grant",
+  "grants_execution_authority": false,
+  "operations": [
+    {
+      "id": "locate_data_gateway_upstream",
+      "uri": "proc://wellmanifest-data-gateway/locate-upstream/v1",
+      "description": "Resolve the local checkout path for a pinned upstream repository without network access.",
+      "effects": [
+        "read"
+      ],
+      "runtimeRef": "data_gateway/upstream.py:location",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "name"
+        ],
+        "properties": {
+          "name": {
+            "type": "string",
+            "enum": [
+              "dataPlane",
+              "logs",
+              "docs"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "id": "verify_data_gateway_upstream",
+      "uri": "proc://wellmanifest-data-gateway/verify-upstream/v1",
+      "description": "Verify that a pinned upstream checkout matches its locked commit and SHA-256 file digests.",
+      "effects": [
+        "read"
+      ],
+      "runtimeRef": "data_gateway/upstream.py:verify",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "name"
+        ],
+        "properties": {
+          "name": {
+            "type": "string",
+            "enum": [
+              "dataPlane",
+              "logs",
+              "docs"
+            ]
+          },
+          "path": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "id": "utc_now_data_gateway",
+      "uri": "proc://wellmanifest-data-gateway/utc-now/v1",
+      "description": "Return the current UTC timestamp formatted as YYYY-MM-DDTHH:MM:SSZ.",
+      "effects": [
+        "read"
+      ],
+      "runtimeRef": "data_gateway/kernel.py:utc_now",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {}
+      }
+    },
+    {
+      "id": "handle_data_gateway_mcp_message",
+      "uri": "proc://wellmanifest-data-gateway/handle-mcp-message/v1",
+      "description": "Dispatch one JSON-RPC 2.0 MCP message through the Data Gateway stdio protocol handler.",
+      "effects": [
+        "pure"
+      ],
+      "runtimeRef": "data_gateway/mcp.py:handle",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "message"
+        ],
+        "properties": {
+          "message": {
+            "type": "object"
+          }
+        }
+      }
+    }
+  ]
+}
