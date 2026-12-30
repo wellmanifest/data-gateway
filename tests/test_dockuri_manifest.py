@@ -64,6 +64,44 @@ def _resolve_runtime_ref(runtime_ref: str) -> Any:
 
 
 class TestDockuriManifest(unittest.TestCase):
+    def _assert_closed_output_schema(self, schema: Any, label: str) -> None:
+        self.assertIsInstance(schema, dict, label)
+        self.assertTrue(schema, label)
+        for kw in ("anyOf", "oneOf"):
+            branches = schema.get(kw)
+            if isinstance(branches, list) and branches:
+                for idx, branch in enumerate(branches):
+                    self._assert_closed_output_schema(branch, f"{label}.{kw}[{idx}]")
+                return
+        schema_type = schema.get("type")
+        type_list = (
+            schema_type
+            if isinstance(schema_type, list)
+            else ([schema_type] if schema_type is not None else [])
+        )
+        if "object" in type_list:
+            self.assertTrue(
+                any(
+                    key in schema
+                    for key in ("properties", "required", "additionalProperties")
+                ),
+                f"{label} bare object",
+            )
+            additional = schema.get("additionalProperties")
+            self.assertTrue(
+                additional is False or (isinstance(additional, dict) and bool(additional)),
+                f"{label} open object",
+            )
+            for prop_name, prop_schema in schema.get("properties", {}).items():
+                self._assert_closed_output_schema(prop_schema, f"{label}.{prop_name}")
+        if "array" in type_list:
+            self.assertIsInstance(schema.get("items"), dict, f"{label} open array")
+            self._assert_closed_output_schema(schema["items"], f"{label}.items")
+        self.assertTrue(
+            type_list or "const" in schema or "enum" in schema,
+            f"{label} unconstrained",
+        )
+
     def test_manifest_is_closed_pure_and_non_authoritative(self) -> None:
         manifest = _load_manifest()
         self.assertEqual(manifest.get("schema"), "wellmanifest.dockuri/manifest/v1")
@@ -103,6 +141,7 @@ class TestDockuriManifest(unittest.TestCase):
             self.assertIsInstance(schema, dict)
             self.assertEqual(schema.get("type"), "object")
             self.assertIs(schema.get("additionalProperties"), False)
+            self._assert_closed_output_schema(op.get("outputSchema"), f"{op_id}.outputSchema")
 
         self.assertEqual(seen_ids, EXPECTED_OPERATION_IDS)
 
